@@ -19,7 +19,7 @@ class LibraryUiProbe {
         check(LibraryRepository.uiState.value.items.isEmpty() && LibraryRepository.uiState.value.sourceMode == LibrarySourceMode.LOCAL)
         val old = LibraryDisplaySettingsRepository.uiState.value
         val samples = listOf("The Zebra", "A Bear", "Alpine").mapIndexed { i, name ->
-            LibraryItem(id = "probe-movie-$i", type = "movie", name = name, genres = listOf(if (i == 0) "Action" else "Drama"), releaseInfo = (2000 + i).toString(), savedAtEpochMs = 0)
+            LibraryItem(id = "probe-movie-$i", type = "movie", name = name, poster = "android.resource://android/${android.R.drawable.ic_menu_gallery}", genres = listOf(if (i == 0) "Action" else "Drama"), releaseInfo = (2000 + i).toString(), savedAtEpochMs = 0)
         }
         try {
             samples.forEach { LibraryRepository.save(it) }
@@ -42,8 +42,9 @@ class LibraryUiProbe {
             verifyOrder("Alpine", "A Bear")
             compose.runOnIdle { LibraryDisplaySettingsRepository.setSortOption(LibrarySortOption.TITLE_DESC) }
             verifyOrder("The Zebra", "A Bear")
-            compose.onAllNodesWithText("The Zebra")[0].performClick()
-            compose.runOnIdle { check(picked == "probe-movie-0") }
+            val poster = compose.onNode(hasContentDescription("The Zebra") and hasClickAction())
+            poster.assertIsDisplayed().performTouchInput { click() }
+            compose.runOnIdle { check(picked == "probe-movie-0") { "Poster returned $picked" } }
         } finally {
             samples.forEach { LibraryRepository.remove(it.id) }
             LibraryDisplaySettingsRepository.setLayoutMode(old.layoutMode)

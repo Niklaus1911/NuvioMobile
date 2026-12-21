@@ -6,9 +6,12 @@ import java.io.File
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
@@ -31,6 +34,7 @@ import com.nuvio.app.features.tracking.TrackingListManager
 import com.nuvio.app.features.tracking.TrackingProviderId
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -116,8 +120,13 @@ class LibraryTrackingUiTest {
                     { key -> membership.value = membership.value + (key to (membership.value[key] != true)) }, { saved = true }, {})
             }
         }
-        compose.onNodeWithText("MDBList · Movies").assertIsDisplayed().performClick()
-        compose.onNodeWithText("Trakt · Movies").assertIsDisplayed()
+        val mdblist = compose.onNodeWithText("MDBList").assertIsDisplayed().getUnclippedBoundsInRoot()
+        val trakt = compose.onNodeWithText("Trakt").assertIsDisplayed().getUnclippedBoundsInRoot()
+        val rows = compose.onAllNodesWithText("Movies").assertCountEquals(2)
+        val first = rows[0].assertIsDisplayed().getUnclippedBoundsInRoot()
+        val second = rows[1].assertIsDisplayed().getUnclippedBoundsInRoot()
+        assertTrue(mdblist.top < first.top && first.top < trakt.top && trakt.top < second.top)
+        rows[0].performClick()
         compose.onNodeWithText("Save").performClick()
         compose.runOnIdle {
             assertEquals(mapOf("mdblist:list:42" to true), membership.value)

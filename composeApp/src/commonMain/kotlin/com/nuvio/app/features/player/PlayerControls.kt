@@ -185,6 +185,13 @@ internal fun PlayerControlsShell(
     }
     val density = LocalDensity.current
     var timelineHeight by remember { mutableStateOf(0.dp) }
+    val topGradient = remember {
+        Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.7f), Color.Transparent))
+    }
+    val bottomGradient = remember(useLegacyLayout) {
+        val alpha = if (useLegacyLayout) 0.7f else 0.8f
+        Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = alpha)))
+    }
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val centerControlHeight = metrics.playIconSize + maxOf(metrics.playButtonPadding, metrics.sideButtonPadding) * 2
         val centerBottomPadding = if (useLegacyLayout) metrics.centerLift else maxOf(
@@ -196,14 +203,7 @@ internal fun PlayerControlsShell(
                 .fillMaxWidth()
                 .height(160.dp)
                 .align(Alignment.TopCenter)
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(
-                            Color.Black.copy(alpha = 0.7f),
-                            Color.Transparent,
-                        ),
-                    ),
-                ),
+                .background(topGradient),
         )
 
         Box(
@@ -211,14 +211,7 @@ internal fun PlayerControlsShell(
                 .fillMaxWidth()
                 .height(if (useLegacyLayout) 220.dp else 260.dp)
                 .align(Alignment.BottomCenter)
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(
-                            Color.Transparent,
-                            Color.Black.copy(alpha = if (useLegacyLayout) 0.7f else 0.8f),
-                        ),
-                    ),
-                ),
+                .background(bottomGradient),
         )
 
         Box(

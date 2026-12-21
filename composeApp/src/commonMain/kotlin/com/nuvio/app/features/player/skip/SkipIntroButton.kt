@@ -41,6 +41,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -48,8 +51,10 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.dismiss
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlin.math.roundToInt
 import nuvio.composeapp.generated.resources.Res
 import nuvio.composeapp.generated.resources.player_skip
 import nuvio.composeapp.generated.resources.player_skip_intro
@@ -219,24 +224,26 @@ fun SkipIntroButton(
                     modifier = Modifier.padding(start = 8.dp),
                 )
             }
+            val showProgress = !controlsVisible && !autoHidden && !dismissed
+            val trackColor = Color.White.copy(alpha = 0.15f)
+            val fillColor = Color(0xFF1E1E1E).copy(alpha = 0.85f)
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(3.dp)
                     .clip(RoundedCornerShape(bottomStart = 16.dp, bottomEnd = 16.dp))
-                    .background(Color.White.copy(alpha = if (controlsVisible || autoHidden || dismissed) 0f else 0.15f)),
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth(progress.value)
-                        .height(3.dp)
-                        .background(
-                            Color(0xFF1E1E1E).copy(
-                                alpha = if (controlsVisible || autoHidden || dismissed) 0f else 0.85f,
-                            ),
-                        ),
-                )
-            }
+                    .drawBehind {
+                        if (!showProgress) return@drawBehind
+                        drawRect(trackColor)
+                        val width = (size.width * progress.value.coerceIn(0f, 1f)).roundToInt().toFloat()
+                        val start = if (layoutDirection == LayoutDirection.Rtl) size.width - width else 0f
+                        drawRect(
+                            color = fillColor,
+                            topLeft = Offset(start, 0f),
+                            size = Size(width, size.height),
+                        )
+                    },
+            )
         }
     }
 }

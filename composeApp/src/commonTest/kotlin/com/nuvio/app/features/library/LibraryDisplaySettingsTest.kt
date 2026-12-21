@@ -138,6 +138,36 @@ class LibraryDisplaySettingsTest {
     }
 
     @Test
+    fun `title ties use ascending ids while date ties keep the full title`() {
+        val items = listOf(
+            item("b", name = "Echo", releaseInfo = "2006-2009"),
+            item("a", name = "The ECHO", releaseInfo = "2006-08-01"),
+            item("c", name = "an Echo", releaseInfo = "2006"),
+            item("zulu"),
+            item("gamma", name = "  ", releaseInfo = "TBA"),
+        )
+        fun ids(sort: LibrarySortOption) = sortLibraryItems(items, sort, LibrarySourceMode.MDBLIST).map { it.id }
+
+        assertEquals(listOf("a", "b", "c", "gamma", "zulu"), ids(LibrarySortOption.TITLE_ASC))
+        assertEquals(listOf("zulu", "gamma", "a", "b", "c"), ids(LibrarySortOption.TITLE_DESC))
+        assertEquals(listOf("c", "b", "a", "gamma", "zulu"), ids(LibrarySortOption.RELEASED_DESC))
+        assertEquals(listOf("c", "b", "gamma", "a", "zulu"), ids(LibrarySortOption.ADDED_DESC))
+    }
+
+    @Test
+    fun `partial provider orders put unranked items last by id in both release directions`() {
+        val items = listOf(
+            item("b", name = "Alpha", releaseInfo = "2000"),
+            item("c", type = " MOVIE ", releaseInfo = "2010"),
+            item("a", name = "Zulu", releaseInfo = "2020"),
+        )
+        for (sort in listOf(LibrarySortOption.RELEASED_ASC, LibrarySortOption.RELEASED_DESC)) {
+            val sorted = sortLibraryItems(items, sort, LibrarySourceMode.MDBLIST, providerOrder = mapOf("movie:c" to 0))
+            assertEquals(listOf("c", "a", "b"), sorted.map { it.id }, sort.name)
+        }
+    }
+
+    @Test
     fun `horizontal sections sort independently without changing section order`() {
         val sections = listOf(
             LibrarySection(
@@ -270,6 +300,37 @@ class LibraryDisplaySettingsTest {
         assertEquals(null, missing.selectedGenre)
         assertEquals(null, missing.selectedYear)
         assertEquals(listOf("a", "b", "c", "d"), missing.entries.map { it.item.id })
+    }
+
+    @Test
+    fun `each facet ignores its own filter and watched status after deduplication`() {
+        val movie = item("same", releaseInfo = "2020-03-01").copy(genres = listOf(" Drama ", "Drama", " "))
+        val items = listOf(
+            movie,
+            movie.copy(id = " same ", type = " MOVIE ", releaseInfo = "2022"),
+            movie.copy(type = "series", mediaCategory = " Anime ", genres = listOf("Drama")),
+            item("unseen", releaseInfo = "2020").copy(genres = listOf("Drama")),
+            item("comedy", releaseInfo = "2020").copy(genres = listOf("Comedy")),
+            item("later", releaseInfo = "2021").copy(genres = listOf("Drama")),
+        )
+        val projection = buildLibraryVerticalProjection(
+            sections = listOf(LibrarySection("watchlist", "Watchlist", items)),
+            sourceMode = LibrarySourceMode.MDBLIST,
+            selectedSectionKey = "watchlist",
+            selectedType = " Movie ",
+            sortOption = LibrarySortOption.RELEASED_ASC,
+            selectedGenre = "drama",
+            selectedYear = "2020",
+            watchedFilter = LibraryWatchedFilter.WATCHED,
+            isWatched = { it.id == "same" },
+        )
+
+        assertEquals(listOf(movie), projection.entries.map { it.item })
+        assertEquals(listOf("movie", "anime"), projection.availableTypes)
+        assertEquals(mapOf("movie" to 2, "anime" to 1), projection.typeCounts)
+        assertEquals(3, projection.allTypesCount)
+        assertEquals(listOf("Comedy" to 1, "Drama" to 3), projection.availableGenres.map { it.key to it.count })
+        assertEquals(listOf("2021" to 1, "2020" to 2), projection.availableYears.map { it.key to it.count })
     }
 
     @Test

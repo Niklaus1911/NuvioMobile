@@ -201,14 +201,15 @@ fun LibraryScreen(
             emptyList()
         }
     }
+    val filterByWatched = libraryWatchedFilter != LibraryWatchedFilter.ALL
     val verticalProjection = remember(
         uiState.sections,
         uiState.sourceMode,
         libraryGenre,
         libraryYear,
         libraryWatchedFilter,
-        watchedUiState.watchedKeys,
-        fullyWatchedSeriesKeys,
+        if (filterByWatched) watchedUiState.watchedKeys else null,
+        if (filterByWatched) fullyWatchedSeriesKeys else null,
         displaySettings,
         sourceMode,
         providerOrders,

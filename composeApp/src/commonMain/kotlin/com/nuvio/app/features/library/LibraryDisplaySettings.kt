@@ -99,7 +99,10 @@ object LibraryDisplaySettingsRepository {
 internal data class LibraryVerticalEntry(
     val item: LibraryItem,
     val section: LibrarySection,
-)
+) {
+    val type = (item.mediaCategory ?: item.type).normalizedLibraryType()
+    val year = libraryReleaseYear(item)
+}
 
 internal data class LibraryFilterOption(
     val key: String,
@@ -121,6 +124,7 @@ internal data class LibraryVerticalProjection(
 )
 
 private val ReleaseSortOptions = setOf(LibrarySortOption.RELEASED_DESC, LibrarySortOption.RELEASED_ASC)
+private val ProviderSortOptions = ReleaseSortOptions + setOf(LibrarySortOption.ADDED_DESC, LibrarySortOption.ADDED_ASC)
 
 internal fun availableLibrarySortOptions(sourceMode: LibrarySourceMode): List<LibrarySortOption> =
     when {
@@ -147,43 +151,64 @@ internal fun sortLibraryItems(
     listKey: String? = null,
     providerOrder: Map<String, Int>? = null,
 ): List<LibraryItem> =
-    when (effectiveLibrarySortOption(selected, sourceMode)) {
-        LibrarySortOption.DEFAULT -> items.sortedWith(
-            compareBy<LibraryItem> { it.listRanks[listKey] ?: it.traktRank ?: Int.MAX_VALUE }
-                .thenByDescending { it.savedAtEpochMs }
-                .thenBy { libraryTitleTieBreakKey(it) }
-                .thenBy { it.id },
-        )
-        LibrarySortOption.ADDED_DESC -> items.sortedWith(
-            providerOrder?.let(::libraryProviderOrderComparator) ?: compareByDescending<LibraryItem> { it.savedAtEpochMs }
-                .thenBy { libraryTitleTieBreakKey(it) }
-                .thenBy { it.id },
-        )
-        LibrarySortOption.ADDED_ASC -> items.sortedWith(
-            providerOrder?.let(::libraryProviderOrderComparator) ?: compareBy<LibraryItem> { it.savedAtEpochMs }
-                .thenBy { libraryTitleTieBreakKey(it) }
-                .thenBy { it.id },
-        )
-        LibrarySortOption.RELEASED_DESC -> items.sortedWith(
-            providerOrder?.let(::libraryProviderOrderComparator) ?: compareByDescending<LibraryItem> { libraryReleaseYear(it) }
-                .thenBy { libraryTitleTieBreakKey(it) }
-                .thenBy { it.id },
-        )
-        LibrarySortOption.RELEASED_ASC -> items.sortedWith(
-            providerOrder?.let(::libraryProviderOrderComparator)
-                ?: compareBy<LibraryItem, Int?>(nullsLast()) { libraryReleaseYear(it) }
-                    .thenBy { libraryTitleTieBreakKey(it) }
-                    .thenBy { it.id },
-        )
-        LibrarySortOption.TITLE_ASC -> items.sortedWith(
-            compareBy<LibraryItem> { libraryTitleSortKey(it) }
-                .thenBy { it.id },
-        )
-        LibrarySortOption.TITLE_DESC -> items.sortedWith(
-            compareByDescending<LibraryItem> { libraryTitleSortKey(it) }
-                .thenBy { it.id },
-        )
+    items.sortedForLibrary(
+        sort = effectiveLibrarySortOption(selected, sourceMode),
+        listKey = listKey,
+        providerOrder = providerOrder,
+        item = { it },
+        year = ::libraryReleaseYear,
+    )
+
+private class KeyedEntry<T>(val entry: T, val title: String, val year: Int? = null)
+
+// Sort items and vertical entries directly, computing expensive keys only for the chosen order.
+private fun <T> List<T>.sortedForLibrary(
+    sort: LibrarySortOption,
+    listKey: String?,
+    providerOrder: Map<String, Int>?,
+    item: (T) -> LibraryItem,
+    year: (T) -> Int?,
+): List<T> {
+    if (size < 2) return this
+    if (providerOrder != null && sort in ProviderSortOptions) {
+        val ranked = mapTo(ArrayList(size)) { it to (providerOrder[libraryDisplayItemKey(item(it))] ?: Int.MAX_VALUE) }
+        ranked.sortWith(compareBy<Pair<T, Int>> { it.second }.thenBy { item(it.first).id })
+        return ranked.map { it.first }
     }
+    return when (sort) {
+        LibrarySortOption.TITLE_ASC, LibrarySortOption.TITLE_DESC -> {
+            val byTitle = if (sort == LibrarySortOption.TITLE_ASC) {
+                compareBy<KeyedEntry<T>> { it.title }
+            } else {
+                compareByDescending<KeyedEntry<T>> { it.title }
+            }
+            val keyed = mapTo(ArrayList(size)) { KeyedEntry(it, libraryTitleSortKey(item(it))) }
+            keyed.sortWith(byTitle.thenBy { item(it.entry).id })
+            keyed.map { it.entry }
+        }
+        LibrarySortOption.RELEASED_ASC, LibrarySortOption.RELEASED_DESC -> {
+            val byYear = if (sort == LibrarySortOption.RELEASED_ASC) {
+                compareBy<KeyedEntry<T>, Int?>(nullsLast()) { it.year }
+            } else {
+                compareByDescending<KeyedEntry<T>> { it.year }
+            }
+            val keyed = mapTo(ArrayList(size)) { KeyedEntry(it, libraryTitleTieBreakKey(item(it)), year(it)) }
+            keyed.sortWith(byYear.thenBy { it.title }.thenBy { item(it.entry).id })
+            keyed.map { it.entry }
+        }
+        LibrarySortOption.DEFAULT, LibrarySortOption.ADDED_ASC, LibrarySortOption.ADDED_DESC -> {
+            val byDate = when (sort) {
+                LibrarySortOption.DEFAULT -> compareBy<T> {
+                    val value = item(it)
+                    value.listRanks[listKey] ?: value.traktRank ?: Int.MAX_VALUE
+                }.thenByDescending { item(it).savedAtEpochMs }
+                LibrarySortOption.ADDED_ASC -> compareBy<T> { item(it).savedAtEpochMs }
+                else -> compareByDescending<T> { item(it).savedAtEpochMs }
+            }
+            sortedWith(byDate.thenBy { libraryTitleTieBreakKey(item(it)) }.thenBy { item(it).id })
+        }
+    }
+}
 
 internal fun sortLibrarySections(
     sections: List<LibrarySection>,
@@ -217,77 +242,72 @@ internal fun buildLibraryVerticalProjection(
     } else {
         sections.firstOrNull { it.type == selectedSectionKey }
     }
-    val baseEntries = if (selectedSection != null) {
-        selectedSection.items.map { item -> LibraryVerticalEntry(item, selectedSection) }
-    } else {
-        sections.flatMap { section ->
-            section.items.map { item -> LibraryVerticalEntry(item, section) }
+    val entries = linkedMapOf<String, LibraryVerticalEntry>()
+    val types = mutableSetOf<String>()
+    for (section in selectedSection?.let { listOf(it) } ?: sections) {
+        for (item in section.items) {
+            entries.getOrPut(libraryDisplayItemKey(item)) {
+                val entry = LibraryVerticalEntry(item, section)
+                if (entry.type.isNotBlank()) types.add(entry.type)
+                entry
+            }
         }
     }
-    val deduplicatedEntries = LinkedHashMap<String, LibraryVerticalEntry>()
-    baseEntries.forEach { entry ->
-        val key = libraryDisplayItemKey(entry.item)
-        if (key !in deduplicatedEntries) {
-            deduplicatedEntries[key] = entry
-        }
-    }
-    val availableTypes = deduplicatedEntries.values
-        .map { entry -> (entry.item.mediaCategory ?: entry.item.type).normalizedLibraryType() }
-        .filter { it.isNotBlank() }
-        .distinct()
-        .sortedWith(compareBy<String> { type -> LibraryTypeOrder.indexOf(type).takeIf { it >= 0 } ?: LibraryTypeOrder.size }.thenBy { it })
-    val effectiveType = selectedType
-        ?.normalizedLibraryType()
-        ?.takeIf { it in availableTypes }
-    val typeFilteredEntries = deduplicatedEntries.values.filter { entry ->
-        effectiveType == null || (entry.item.mediaCategory ?: entry.item.type).normalizedLibraryType() == effectiveType
-    }
+    val availableTypes = types.sortedWith(
+        compareBy<String> { type -> LibraryTypeOrder.indexOf(type).takeIf { it >= 0 } ?: LibraryTypeOrder.size }
+            .thenBy { it },
+    )
+    val effectiveType = selectedType?.normalizedLibraryType()?.takeIf { it in types }
+    fun LibraryVerticalEntry.matchesType() = effectiveType == null || type == effectiveType
     val effectiveGenre = selectedGenre?.takeIf { genre ->
-        typeFilteredEntries.any { entry -> entry.item.hasLibraryGenre(genre) }
+        entries.values.any { it.matchesType() && it.item.hasLibraryGenre(genre) }
     }
     val effectiveYear = selectedYear?.takeIf { year ->
-        typeFilteredEntries.any { entry -> libraryReleaseYear(entry.item)?.toString() == year }
+        entries.values.any { it.matchesType() && it.year?.toString() == year }
     }
-    val genreOptions = typeFilteredEntries
-        .filter { entry -> effectiveYear == null || libraryReleaseYear(entry.item)?.toString() == effectiveYear }
-        .flatMap { entry -> entry.item.genres.map(String::trim).filter(String::isNotBlank) }
-        .groupingBy { it }
-        .eachCount()
-        .entries
-        .sortedBy { it.key.lowercase() }
-        .map { (genre, count) -> LibraryFilterOption(key = genre, count = count) }
-    val yearOptions = typeFilteredEntries
-        .filter { entry -> effectiveGenre == null || entry.item.hasLibraryGenre(effectiveGenre) }
-        .mapNotNull { entry -> libraryReleaseYear(entry.item)?.toString() }
-        .groupingBy { it }
-        .eachCount()
-        .entries
-        .sortedByDescending { it.key }
-        .map { (year, count) -> LibraryFilterOption(key = year, count = count) }
-    val entriesForTypeCounts = deduplicatedEntries.values.filter { entry ->
-        (effectiveGenre == null || entry.item.hasLibraryGenre(effectiveGenre)) &&
-            (effectiveYear == null || libraryReleaseYear(entry.item)?.toString() == effectiveYear)
-    }
-    val typeCounts = entriesForTypeCounts
-        .groupingBy { entry -> (entry.item.mediaCategory ?: entry.item.type).normalizedLibraryType() }
-        .eachCount()
-    val filteredEntries = typeFilteredEntries.filter { entry ->
-        (effectiveGenre == null || entry.item.hasLibraryGenre(effectiveGenre)) &&
-            (effectiveYear == null || libraryReleaseYear(entry.item)?.toString() == effectiveYear) &&
-            when (watchedFilter) {
-                LibraryWatchedFilter.ALL -> true
-                LibraryWatchedFilter.WATCHED -> isWatched(entry.item)
-                LibraryWatchedFilter.UNWATCHED -> !isWatched(entry.item)
+
+    val genreCounts = mutableMapOf<String, Int>()
+    val yearCounts = mutableMapOf<String, Int>()
+    val typeCounts = mutableMapOf<String, Int>()
+    var allTypesCount = 0
+    val filtered = ArrayList<LibraryVerticalEntry>(entries.size)
+    // Each count ignores its own filter. Watched status only affects the displayed items.
+    for (entry in entries.values) {
+        val typeMatches = entry.matchesType()
+        val genreMatches = effectiveGenre == null || entry.item.hasLibraryGenre(effectiveGenre)
+        val year = entry.year?.toString()
+        val yearMatches = effectiveYear == null || year == effectiveYear
+        if (genreMatches && yearMatches) {
+            typeCounts[entry.type] = (typeCounts[entry.type] ?: 0) + 1
+            allTypesCount++
+        }
+        if (!typeMatches) continue
+        if (yearMatches) {
+            for (raw in entry.item.genres) {
+                val genre = raw.trim()
+                if (genre.isNotEmpty()) genreCounts[genre] = (genreCounts[genre] ?: 0) + 1
             }
+        }
+        if (genreMatches && year != null) yearCounts[year] = (yearCounts[year] ?: 0) + 1
+        if (!genreMatches || !yearMatches) continue
+        val visible = when (watchedFilter) {
+            LibraryWatchedFilter.ALL -> true
+            LibraryWatchedFilter.WATCHED -> isWatched(entry.item)
+            LibraryWatchedFilter.UNWATCHED -> !isWatched(entry.item)
+        }
+        if (visible) filtered.add(entry)
     }
-    val entryByKey = filteredEntries.associateBy { entry -> libraryDisplayItemKey(entry.item) }
-    val sortedEntries = sortLibraryItems(
-        items = filteredEntries.map { entry -> entry.item },
-        selected = sortOption,
-        sourceMode = sourceMode,
+    val sortedEntries = filtered.sortedForLibrary(
+        sort = effectiveLibrarySortOption(sortOption, sourceMode),
         listKey = selectedSection?.type,
         providerOrder = providerOrders[selectedSection?.type],
-    ).mapNotNull { item -> entryByKey[libraryDisplayItemKey(item)] }
+        item = LibraryVerticalEntry::item,
+        year = LibraryVerticalEntry::year,
+    )
+    val genreOptions = genreCounts.entries.sortedBy { it.key.lowercase() }
+        .map { (genre, count) -> LibraryFilterOption(key = genre, count = count) }
+    val yearOptions = yearCounts.entries.sortedByDescending { it.key }
+        .map { (year, count) -> LibraryFilterOption(key = year, count = count) }
 
     return LibraryVerticalProjection(
         availableSections = availableSections,
@@ -296,7 +316,7 @@ internal fun buildLibraryVerticalProjection(
         selectedType = effectiveType,
         entries = sortedEntries,
         typeCounts = typeCounts,
-        allTypesCount = entriesForTypeCounts.size,
+        allTypesCount = allTypesCount,
         availableGenres = genreOptions,
         selectedGenre = effectiveGenre,
         availableYears = yearOptions,
@@ -354,7 +374,10 @@ private fun libraryTitleSortKey(item: LibraryItem): String =
 private val LibraryReleaseYear = Regex("""\d{4}""")
 
 private fun libraryReleaseYear(item: LibraryItem): Int? =
-    item.releaseInfo?.let { LibraryReleaseYear.find(it)?.value?.toIntOrNull() }
+    item.releaseInfo?.let { info ->
+        if (info.length == 4 && info.all { it in '0'..'9' }) info.toInt()
+        else LibraryReleaseYear.find(info)?.value?.toIntOrNull()
+    }
 
 private fun libraryTitleTieBreakKey(item: LibraryItem): String =
     item.name
@@ -376,6 +399,3 @@ private data class StoredLibraryDisplaySettings(
     @SerialName("selected_section_key") val selectedSectionKey: String? = null,
     @SerialName("selected_type") val selectedType: String? = null,
 )
-
-private fun libraryProviderOrderComparator(ranks: Map<String, Int>): Comparator<LibraryItem> =
-    compareBy<LibraryItem> { ranks[libraryDisplayItemKey(it)] ?: Int.MAX_VALUE }.thenBy { it.id }

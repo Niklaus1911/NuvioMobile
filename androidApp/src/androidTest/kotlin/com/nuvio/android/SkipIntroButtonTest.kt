@@ -1,0 +1,100 @@
+package com.nuvio.app.features.player
+
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeLeft
+import androidx.compose.ui.unit.LayoutDirection
+import com.nuvio.app.core.ui.NuvioTheme
+import com.nuvio.app.features.player.skip.SkipInterval
+import com.nuvio.app.features.player.skip.SkipIntroButton
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(androidx.test.ext.junit.runners.AndroidJUnit4::class)
+class SkipIntroButtonTest {
+    @get:Rule val compose = createComposeRule()
+
+    @Test
+    fun countdownFillsFromLeftInLtr() = checkCountdown(LayoutDirection.Ltr)
+
+    @Test
+    fun countdownFillsFromRightInRtl() = checkCountdown(LayoutDirection.Rtl)
+
+    @Test
+    fun controlsPauseTheCountdownAndOnlyAllowTaps() {
+        val controlsVisible = mutableStateOf(false)
+        var skips = 0
+        var dismissals = 0
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            NuvioTheme {
+                SkipIntroButton(
+                    interval = SkipInterval(1.0, 60.0, "intro", "introdb"),
+                    dismissed = false,
+                    controlsVisible = controlsVisible.value,
+                    onSkip = { skips++ },
+                    onDismiss = { dismissals++ },
+                    modifier = Modifier.testTag("skip"),
+                )
+            }
+        }
+        val button = compose.onNodeWithTag("skip")
+        compose.mainClock.advanceTimeBy(4_000)
+        controlsVisible.value = true
+        compose.mainClock.advanceTimeBy(11_000)
+        button.performClick()
+        button.performTouchInput { swipeLeft() }
+        assertEquals(1, skips)
+        assertEquals(0, dismissals)
+        controlsVisible.value = false
+        compose.mainClock.advanceTimeBy(1_000)
+        button.performTouchInput { swipeLeft() }
+        assertEquals(1, dismissals)
+    }
+
+    private fun checkCountdown(direction: LayoutDirection) {
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            NuvioTheme {
+                CompositionLocalProvider(LocalLayoutDirection provides direction) {
+                    SkipIntroButton(
+                        interval = SkipInterval(1.0, 60.0, "intro", "introdb"),
+                        dismissed = false,
+                        controlsVisible = false,
+                        onSkip = {},
+                        onDismiss = {},
+                        modifier = Modifier.testTag("skip"),
+                    )
+                }
+            }
+        }
+
+        val button = compose.onNodeWithTag("skip")
+        fun filledSamples(): List<Boolean> {
+            val pixels = button.captureToImage().toPixelMap()
+            // Sample the dark fill against the light track, away from the rounded corners.
+            return listOf(0.2f, 0.5f, 0.8f).map { fraction ->
+                val x = if (direction == LayoutDirection.Ltr) fraction else 1f - fraction
+                pixels[(pixels.width * x).toInt(), pixels.height - 2].red < 0.6f
+            }
+        }
+
+        compose.mainClock.advanceTimeBy(3_000)
+        assertEquals(listOf(true, false, false), filledSamples())
+        compose.mainClock.advanceTimeBy(4_000)
+        assertEquals(listOf(true, true, false), filledSamples())
+        compose.mainClock.advanceTimeBy(3_500)
+        button.assertDoesNotExist()
+    }
+}

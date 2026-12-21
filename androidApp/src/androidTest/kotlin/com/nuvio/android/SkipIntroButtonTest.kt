@@ -3,15 +3,20 @@ package com.nuvio.app.features.player
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
-import androidx.compose.ui.test.swipeLeft
+import androidx.compose.ui.test.swipe
 import androidx.compose.ui.unit.LayoutDirection
 import com.nuvio.app.core.ui.NuvioTheme
 import com.nuvio.app.features.player.skip.SkipInterval
@@ -32,7 +37,7 @@ class SkipIntroButtonTest {
     fun countdownFillsFromRightInRtl() = checkCountdown(LayoutDirection.Rtl)
 
     @Test
-    fun controlsPauseTheCountdownAndOnlyAllowTaps() {
+    fun controlsPauseTheCountdownAndDisableDismissal() {
         val controlsVisible = mutableStateOf(false)
         var skips = 0
         var dismissals = 0
@@ -45,22 +50,29 @@ class SkipIntroButtonTest {
                     controlsVisible = controlsVisible.value,
                     onSkip = { skips++ },
                     onDismiss = { dismissals++ },
-                    modifier = Modifier.testTag("skip"),
                 )
             }
         }
-        val button = compose.onNodeWithTag("skip")
+        val button = compose.onNode(hasClickAction())
         compose.mainClock.advanceTimeBy(4_000)
-        controlsVisible.value = true
+        compose.runOnIdle { controlsVisible.value = true }
+        compose.mainClock.advanceTimeByFrame()
+        compose.waitForIdle()
         compose.mainClock.advanceTimeBy(11_000)
+        button.assert(SemanticsMatcher.keyNotDefined(SemanticsActions.Dismiss))
         button.performClick()
-        button.performTouchInput { swipeLeft() }
         assertEquals(1, skips)
         assertEquals(0, dismissals)
-        controlsVisible.value = false
+        compose.runOnIdle { controlsVisible.value = false }
+        compose.mainClock.advanceTimeByFrame()
+        compose.waitForIdle()
         compose.mainClock.advanceTimeBy(1_000)
-        button.performTouchInput { swipeLeft() }
-        assertEquals(1, dismissals)
+        button.assert(SemanticsMatcher.keyIsDefined(SemanticsActions.Dismiss))
+        button.performTouchInput { swipe(center, Offset(-width.toFloat(), centerY)) }
+        compose.runOnIdle {
+            assertEquals(1, dismissals)
+            assertEquals(1, skips)
+        }
     }
 
     private fun checkCountdown(direction: LayoutDirection) {

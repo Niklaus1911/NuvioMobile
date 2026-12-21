@@ -8,14 +8,12 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.nuvio.app.features.p2p.P2pLoadingStatus
 import com.nuvio.app.features.player.skip.NextEpisodeCard
@@ -143,8 +141,7 @@ internal fun BoxScope.PlayerPlaybackOverlays(
             onDismiss = onDismissSkipInterval,
             modifier = Modifier
                 .align(Alignment.BottomStart)
-                .padding(start = sliderEdgePadding)
-                .offset { IntOffset(0, -skipButtonBottomPadding.roundToPx()) },
+                .padding(start = sliderEdgePadding, bottom = skipButtonBottomPadding),
         )
     }
 

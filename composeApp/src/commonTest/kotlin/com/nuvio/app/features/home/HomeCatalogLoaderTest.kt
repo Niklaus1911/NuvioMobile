@@ -63,7 +63,7 @@ class HomeCatalogLoaderTest {
 
         runCurrent()
         assertEquals(listOf("1", "2", "3", "4"), started)
-        advanceTimeBy(21)
+        advanceTimeBy(40)
         assertEquals(requests.map { it.catalogId }, started)
         assertTrue(updates.first().sections.isNotEmpty())
         advanceTimeBy(200)
@@ -87,9 +87,15 @@ class HomeCatalogLoaderTest {
             loadHomeCatalogs(requests, mapOf(requests[3].cacheKey to cached), settings, fetch = { request ->
                 when (request.catalogId) {
                     "1" -> request.section().copy(items = emptyList())
-                    "2" -> { slow.await(); error("higher priority") }
+                    "2" -> {
+                        slow.await()
+                        error("higher priority")
+                    }
                     "4" -> error("first to fail")
-                    else -> { delay(25); request.section() }
+                    else -> {
+                        delay(25)
+                        request.section()
+                    }
                 }
             }, publish = { updates.add(it) })
         }
@@ -103,6 +109,36 @@ class HomeCatalogLoaderTest {
         job.join()
         assertEquals("higher priority", updates.last().errorMessage)
         assertFalse(updates.last().isLoading)
+    }
+
+    @Test
+    fun firstUsableRowKeepsTheShortDeadlineAfterFailedAndEmptyResponses() = runTest {
+        val updates = mutableListOf<HomeCatalogUpdate>()
+        val slow = CompletableDeferred<Unit>()
+        val job = launch {
+            loadHomeCatalogs(requests.take(4), emptyMap(), settings, fetch = { request ->
+                when (request.catalogId) {
+                    "1" -> error("no response")
+                    "2" -> request.section().copy(items = emptyList())
+                    "3" -> {
+                        delay(50)
+                        request.section()
+                    }
+                    else -> {
+                        slow.await()
+                        request.section()
+                    }
+                }
+            }, publish = { update ->
+                updates.add(update)
+                update.sections.values.any { it.items.isNotEmpty() }
+            })
+        }
+        advanceTimeBy(75)
+        assertEquals(requests[2].section(), updates.last().sections[requests[2].cacheKey])
+        assertTrue(updates.last().isLoading)
+        slow.complete(Unit)
+        job.join()
     }
 
     @Test
@@ -120,7 +156,7 @@ class HomeCatalogLoaderTest {
                 }
             }, publish = { updates.add(it) })
         }
-        runCurrent()
+        advanceTimeBy(25)
         val before = updates.toList()
         job.cancelAndJoin()
         advanceTimeBy(500)

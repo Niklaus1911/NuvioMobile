@@ -88,13 +88,18 @@ object HomeRepository {
                 ) { update ->
                     synchronized(stateLock) {
                         // A forced refresh or profile switch can reuse the same request key.
-                        if (!isActive) return@loadHomeCatalogs
+                        if (!isActive) return@loadHomeCatalogs false
                         cachedSections = update.sections
                         lastErrorMessage = update.errorMessage
-                        publishCurrentState(update.isLoading, requestKey, update.heroSourcesResolved)
+                        publishCurrentState(
+                            isLoading = update.isLoading,
+                            requestKey = requestKey,
+                            heroSourcesResolved = update.heroSourcesResolved,
+                        )
                         if (!update.isLoading) {
                             ensureCollectionHeroFallback(activeAddons, force, refreshSources = true, requestKey = requestKey)
                         }
+                        _uiState.value.sections.isNotEmpty()
                     }
                 }
             }

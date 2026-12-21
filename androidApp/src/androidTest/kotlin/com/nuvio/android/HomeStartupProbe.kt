@@ -34,7 +34,7 @@ private const val ROWS = 6
 private const val SLOW_MS = 2500L
 private fun now() = SystemClock.elapsedRealtime()
 
-private class Sample(val delayFourth: Boolean) {
+private class Sample(val delayFourth: Boolean, val slowFirst: Boolean = false, val prefix: String = "probe") {
     val starts = AtomicLongArray(ROWS + 1)
     val replies = AtomicLongArray(ROWS + 1)
     val count = AtomicInteger()
@@ -92,11 +92,11 @@ private class CatalogServer : Closeable {
             run.count.incrementAndGet()
             val active = run.inflight.incrementAndGet()
             run.peak.updateAndGet { previous -> maxOf(previous, active) }
-            Thread.sleep(if (id == 4 && run.delayFourth) SLOW_MS else 75L)
+            Thread.sleep(if ((id == 4 && run.delayFourth) || (id == 1 && run.slowFirst)) SLOW_MS else 75L)
             val poster = "android.resource://android/${android.R.drawable.ic_menu_gallery}"
             run.replies.set(id, now())
             run.inflight.decrementAndGet()
-            """{"metas":[{"id":"probe-$id","name":"Probe $id","type":"movie","poster":"$poster"}]}"""
+            """{"metas":[{"id":"${run.prefix}-$id","name":"Probe $id","type":"movie","poster":"$poster"}]}"""
         }
         val bytes = payload.toByteArray()
         val out = socket.getOutputStream()
@@ -153,7 +153,7 @@ class HomeStartupProbe {
 
                 fun measure(baseline: Boolean, scenario: String, pair: Int) {
                     val hero = scenario == "hero"
-                    val run = Sample(scenario == "slow" || hero)
+                    val run = Sample(scenario == "slow" || hero, slowFirst = scenario == "leading")
                     val state = if (baseline) BaselineHomeRepository.uiState else HomeRepository.uiState
                     val version = if (baseline) "baseline" else "candidate"
                     compose.runOnIdle {
@@ -181,7 +181,8 @@ class HomeStartupProbe {
                         else HomeRepository.refresh(addons, definitions = defs)
                         var visible = 0L
                         if (!hero) {
-                            val matcher = hasContentDescription("Probe 1") and hasClickAction()
+                            val target = if (run.slowFirst) 2 else 1
+                            val matcher = hasContentDescription("Probe $target") and hasClickAction()
                             compose.waitUntil(15000L) {
                                 server.failure.get()?.let { throw it }
                                 compose.onAllNodes(matcher).fetchSemanticsNodes().isNotEmpty()
@@ -190,7 +191,7 @@ class HomeStartupProbe {
                             visible = now() - started
                             poster.performTouchInput { click() }
                             compose.waitUntil(3000L) { run.tappedAt.get() > 0 }
-                            check(run.picked.get() == "probe-1") { "Wrong poster ${run.picked.get()}" }
+                            check(run.picked.get() == "probe-$target") { "Wrong poster ${run.picked.get()}" }
                         }
                         compose.waitUntil(15000L) {
                             server.failure.get()?.let { throw it }
@@ -205,6 +206,11 @@ class HomeStartupProbe {
                         check(run.count.get() == ROWS && run.peak.get() <= 4) { "Request count or parallelism" }
                         val fifth = run.starts.get(5) - started
                         val fourthReply = run.replies.get(4) - started
+                        if (run.slowFirst) {
+                            check(run.tappedAt.get() < run.replies.get(1)) { "No early tap on second row" }
+                            compose.waitForIdle()
+                            compose.onNode(hasContentDescription("Probe 1") and hasClickAction()).assertIsDisplayed()
+                        }
                         val tap = if (hero) 0L else run.tappedAt.get() - started
                         val first = run.first.get() - started
                         val complete = run.done.get() - started
@@ -236,6 +242,25 @@ class HomeStartupProbe {
                         measure(!baselineFirst, case, pair)
                     }
                 }
+
+                measure(false, "leading", 0)
+
+                // Replace a pending request with a forced refresh of the same key.
+                HomeRepository.clear()
+                val original = Sample(true, prefix = "obsolete")
+                val replacement = Sample(false, prefix = "fresh")
+                val one = listOf(defs[3])
+                server.sample = original
+                HomeRepository.refresh(addons, definitions = one)
+                compose.waitUntil(5000L) { original.starts.get(4) > 0 }
+                server.sample = replacement
+                HomeRepository.refresh(addons, force = true, definitions = one)
+                compose.waitUntil(5000L) { !HomeRepository.uiState.value.isLoading }
+                check(HomeRepository.uiState.value.sections.single().items.single().id == "fresh-4")
+                compose.waitUntil(5000L) { original.replies.get(4) > 0 }
+                SystemClock.sleep(150)
+                check(HomeRepository.uiState.value.sections.single().items.single().id == "fresh-4")
+                check(original.count.get() == 1 && replacement.count.get() == 1)
 
                 // Isolate hero selection from the grid benchmark. The only configured source is slow.
                 HomeRepository.clear()

@@ -8,6 +8,7 @@ import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withTimeoutOrNull
 
 private const val MAX_CONCURRENT_CATALOGS = 4
+private const val FIRST_ROWS_WINDOW_MS = 16L
 private const val CATALOG_PUBLISH_WINDOW_MS = 100L
 
 internal data class HomeCatalogUpdate(
@@ -17,12 +18,13 @@ internal data class HomeCatalogUpdate(
     val isLoading: Boolean,
 )
 
+/** [publish] returns whether Home has a visible catalog after applying the user's filters. */
 internal suspend fun loadHomeCatalogs(
     requests: List<HomeCatalogDefinition>,
     cachedSections: Map<String, HomeCatalogSection>,
     settings: HomeCatalogSettingsSnapshot,
     fetch: suspend (HomeCatalogDefinition) -> HomeCatalogSection,
-    publish: (HomeCatalogUpdate) -> Unit,
+    publish: (HomeCatalogUpdate) -> Boolean,
 ) = coroutineScope {
     val sections = cachedSections.toMutableMap()
     val pendingHeroes = requests.filter { request ->
@@ -58,18 +60,19 @@ internal suspend fun loadHomeCatalogs(
     }
 
     repeat(MAX_CONCURRENT_CATALOGS) { startNext() }
-    var firstUpdate = true
+    var hasVisibleRows = false
     while (pending.isNotEmpty()) {
         collectNext()
-        // Show the first result immediately. Group subsequent arrivals without waiting
-        // for a slow catalog or delaying the final update.
-        if (!firstUpdate && pending.isNotEmpty()) {
-            withTimeoutOrNull(CATALOG_PUBLISH_WINDOW_MS) {
+        // Give simultaneous replies one frame to arrive. Once a row is visible, batch
+        // for longer. Neither deadline moves when more results come in.
+        if (pending.isNotEmpty()) {
+            val window = if (hasVisibleRows) CATALOG_PUBLISH_WINDOW_MS else FIRST_ROWS_WINDOW_MS
+            withTimeoutOrNull(window) {
                 while (pending.isNotEmpty()) collectNext()
             }
         }
         ensureActive()
-        publish(
+        hasVisibleRows = publish(
             HomeCatalogUpdate(
                 sections = sections.toMap(),
                 errorMessage = errorMessage,
@@ -77,6 +80,5 @@ internal suspend fun loadHomeCatalogs(
                 isLoading = pending.isNotEmpty(),
             ),
         )
-        firstUpdate = false
     }
 }
